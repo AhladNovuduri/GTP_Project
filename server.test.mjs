@@ -94,16 +94,24 @@ test('serves assets and moves a persisted case from sensor through QA closure', 
     }
     assert.match((await stale).error, /changed/);
     await call('/api/cases/1/return', 'qa', { reason: 'Add evidence.' });
-    await call('/api/cases/1/submit', 'investigator', { investigation: 'Seal inspection attached.' });
+    await call('/api/cases/1/submit', 'investigator', { investigation: 'Seal inspection attached.',
+      findings: {impact:'Mock inventory isolated.',containment:'Moved it to another cold room.',
+        causeStatus:'suspected',cause:'Possible seal damage.'} });
     await call('/api/cases/1/approve', 'qa', {
       plan: '文'.repeat(4000), due: stamp(90), windowMinutes: 2,
-      investigation: '界'.repeat(4000)
+      investigation: '界'.repeat(4000), correctiveAction:'Replace seal.', preventiveAction:'Inspect it monthly.'
     });
     await call('/api/cases/1/complete', 'operator', { evidence: 'Replacement recorded.' });
     await call('/api/cases/1/close', 'qa', {}, 409);
     await read(62, 5);
     await read(122, 5);
     assert.equal((await call('/api/cases/1/close', 'qa', {})).status, 'closed');
+    const bundle = await call('/api/cases/1/export', 'qa');
+    assert.equal(bundle.schemaVersion, 1);
+    assert.equal(bundle.case.evidence.investigation.causeStatus, 'suspected');
+    assert.equal(bundle.case.evidence.capa.preventiveAction, 'Inspect it monthly.');
+    assert.equal(bundle.case.audit.at(-1).detail.terminalReading, 'synthetic-122');
+    await call('/api/cases/1/export', 'sensor', undefined, 403);
     assert.equal((await call('/api/dashboard', 'qa')).counts.total, 1);
     assert.deepEqual(await call('/api/cases?before=1', 'qa'), []);
   } finally {

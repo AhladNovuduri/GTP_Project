@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createWorkflow, WorkflowError } from './workflow.mjs';
 
-export function createApp({ path, tokens, clock, draftProvider, slackNotify, scheduler = true }) {
+export function createApp({ path, tokens, clock, draftProvider, slackNotify, scheduler = true, tickMs = 5000 }) {
   const roles = ['investigator', 'qa', 'operator', 'sensor'];
   const digest = value => createHash('sha256').update(value).digest();
   if (roles.some(role => typeof tokens[role] !== 'string' || tokens[role].length < 16) ||
@@ -94,6 +94,11 @@ export function createApp({ path, tokens, clock, draftProvider, slackNotify, sch
       if (!Number.isSafeInteger(id) || id < 1) throw new WorkflowError('Invalid deviation ID.');
       const action = match[2];
       if (method === 'GET' && !action) return json(response, workflow.detail(id));
+      if (method === 'GET' && action === 'export') {
+        const evidence = workflow.exportCase(id);
+        response.setHeader('Content-Disposition', 'attachment; filename="deviation-' + id + '-evidence.json"');
+        return json(response, evidence);
+      }
       if (method !== 'POST' || !action) throw new WorkflowError('Method is not available.', 405);
       if (action === 'draft') {
         if (role !== 'investigator') throw new WorkflowError('Investigator access is required.', 403);
@@ -144,7 +149,7 @@ export function createApp({ path, tokens, clock, draftProvider, slackNotify, sch
       } finally {
         busy = false;
       }
-    }, 5000);
+    }, tickMs);
     interval.unref();
     server.once('close', () => {
       stopped = true;

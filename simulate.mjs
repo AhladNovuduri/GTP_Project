@@ -20,7 +20,7 @@ for (const [index, reading] of readings.entries()) {
     method: 'POST',
     signal: AbortSignal.timeout(5000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    body: JSON.stringify({ id: randomUUID(), sensor: 'cold-room-1',
+    body: JSON.stringify({ id: randomUUID(), sensor: env.DD_SENSOR_ID ?? 'cold-room-1',
       temperature: reading })
   });
   const payload = await result.json();

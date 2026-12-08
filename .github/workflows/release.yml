@@ -1,0 +1,44 @@
+name: Package release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test workflow.test.mjs server.test.mjs operations.test.mjs integrations.test.mjs
+      - run: node judge.mjs --check
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: v1.1.0
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish verified source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            printf 'Release %s already exists.\n' "$RELEASE_TAG"
+            exit 0
+          fi
+          archive="$RUNNER_TEMP/DeviationDesk-$RELEASE_TAG.zip"
+          git archive --format=zip --prefix=DeviationDesk/ --output="$archive" "$GITHUB_SHA"
+          gh release create "$RELEASE_TAG" "$archive" --target "$GITHUB_SHA" \
+            --title "DeviationDesk $RELEASE_TAG" --notes-file RELEASE-NOTES.md
+

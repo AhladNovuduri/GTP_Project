@@ -76,7 +76,8 @@ for (let round=1; round<=42; round++) {
     assert.equal(hash(bytes),original[path],path+' changed during the release check');
     check(path,bytes.toString('utf8'),files);
   }
-  run(['--test','workflow.test.mjs','server.test.mjs'], {env:{...env,DD_TEST_SEED:String(round)}});
+  run(['--test','workflow.test.mjs','server.test.mjs','operations.test.mjs','integrations.test.mjs'],
+    {env:{...env,DD_TEST_SEED:String(round)}});
   if (round===1 || round%7===0) console.log('Pass ' + round + '/42 · ' + files.length + ' files · regression suite passed');
 }
 console.log(JSON.stringify({rounds:42,files:files.length,fileChecks:42*files.length,inventory:files}));

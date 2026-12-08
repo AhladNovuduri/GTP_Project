@@ -4,12 +4,19 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - run: node --check app.js
-      - run: node --test workflow.test.mjs server.test.mjs
+      - run: node --test workflow.test.mjs server.test.mjs operations.test.mjs integrations.test.mjs
+      - run: node judge.mjs --check
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./Launch-DeviationDesk.ps1 -Test
 

@@ -101,6 +101,33 @@ try {
   await measure('Dashboard',i=>'/api/dashboard?before='+(total-((i*149)%49000)));
   await measure('Case detail',i=>'/api/cases/'+(1+((i*971)%total)));
   await measure('Inbox',i=>'/api/inbox?before='+(total-((i*149)%49000)));
+  const mixedStart=performance.now();
+  let caseWrites=0;
+  const startTime=Date.parse('2026-12-07T00:00:00.000Z');
+  const post=(route,role,data)=>query(route,{method:'POST',
+    headers:{Authorization:'Bearer '+tokens[role],'Content-Type':'application/json'},body:JSON.stringify(data)});
+  await Promise.all([
+    measure('Mixed dashboard reads',()=>'/api/dashboard'),
+    ...['cold-room-1','cold-room-2'].map(async sensor=>{
+      for(let index=0;index<500;index++){
+        const reading=await post('/api/readings','sensor',{id:'mixed-'+sensor+'-'+index,sensor,
+          time:new Date(startTime+index*1000).toISOString(),temperature:index%50===0?9.4:5.2});
+        assert.equal(reading.status,201);
+        if(!reading.payload.caseId) continue;
+        const casePath='/api/cases/'+reading.payload.caseId;
+        assert.equal((await post(casePath+'/submit','investigator',{
+          investigation:'Synthetic concurrent write benchmark.'
+        })).status,200);
+        assert.equal((await post(casePath+'/approve','qa',{
+          plan:'Synthetic corrective action.',due:'2026-12-09T00:00:00.000Z',windowMinutes:2
+        })).status,200);
+        caseWrites+=2;
+      }
+    })
+  ]);
+  assert.equal(caseWrites,40);
+  console.log(JSON.stringify({mixedReadingWrites:1000,mixedCaseTransitions:caseWrites,
+    mixedElapsedMs:Math.round(performance.now()-mixedStart)}));
 } finally {
   if(server) await new Promise(resolve=>server.close(resolve));
   for(const suffix of ['','-wal','-shm']) await rm(path+suffix,{force:true});
