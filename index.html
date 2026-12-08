@@ -17,8 +17,12 @@
 <button>Sign in</button>
 </form>
 <section id="sensor" class="panel" hidden>
-<h2>Temperature sensor</h2><p>Cold room 1 · 2–8 °C</p>
-<form id="reading"><label>Temperature (°C) <input name="temperature" type="number" min="-273.15" max="100" step="any" required></label><button>Send reading</button></form>
+<h2>Temperature sensor</h2><p>Synthetic cold rooms · 2–8 °C</p>
+<form id="reading">
+<label>Sensor <select name="sensor"><option value="cold-room-1">Cold room 1</option><option value="cold-room-2">Cold room 2</option></select></label>
+<label>Temperature (°C) <input name="temperature" type="number" min="-273.15" max="100" step="any" required></label>
+<button>Send reading</button>
+</form>
 </section>
 <div id="dashboard" hidden>
 <div class="toolbar"><p id="who"></p><button id="refresh">Refresh</button></div>

@@ -2,11 +2,11 @@ param([string]$NodePath, [switch]$Test)
 $ErrorActionPreference = 'Stop'
 
 if (-not $NodePath) {
-    $installed = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+    $installed = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($installed) { $NodePath = $installed.Source }
 }
 if (-not $NodePath) {
-    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($git -and $git.Source -like '*CodexPrimaryRuntime*') {
         $runtime = Split-Path (Split-Path (Split-Path (Split-Path $git.Source)))
         $candidate = Join-Path $runtime 'node\bin\node.exe'
@@ -18,7 +18,7 @@ if (-not $NodePath) { throw 'Node.js 24 or later is required. Supply its executa
 Push-Location -LiteralPath $PSScriptRoot
 try {
     if ($Test) {
-        & $NodePath --test workflow.test.mjs server.test.mjs
+        & $NodePath --test workflow.test.mjs server.test.mjs operations.test.mjs integrations.test.mjs
     } else {
         foreach ($role in @('INVESTIGATOR', 'QA', 'OPERATOR', 'SENSOR')) {
             $name = "DD_${role}_TOKEN"

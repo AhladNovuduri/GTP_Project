@@ -10,7 +10,8 @@ const names = {
   monitoring: 'Effectiveness monitoring', capa_revision: 'CAPA revision', closed: 'Closed',
   recurrence: 'Recurrence detected', observing: 'Observation window open',
   awaiting_terminal: 'Waiting for a reading at or after the observation window ends',
-  coverage_gap: 'Insufficient sensor coverage', passed: 'Effectiveness criteria met'
+  coverage_gap: 'Insufficient sensor coverage', unrelated_excursion: 'Separate excursion needs triage',
+  passed: 'Effectiveness criteria met'
 };
 let token = '';
 let role = '';
@@ -74,13 +75,7 @@ async function dashboard() {
   find('cases').replaceChildren(...(cases.length ? cases.map(item => {
     const button = text('button', '#' + item.id + ' · ' + item.sensor + ' · ' + names[item.status], 'caseButton');
     button.setAttribute('aria-current', String(item.id === selected));
-    button.onclick = () => task(button, async () => {
-      if (selected !== item.id) {
-        find('casePanel').replaceChildren(text('h2', 'Deviation #' + item.id), text('p', 'Loading case…'));
-      }
-      selected = item.id;
-      await dashboard();
-    });
+    button.onclick = () => task(button, () => selectCase(item.id));
     return button;
   }) : [text('p', 'No deviations have been recorded.')]));
   const pageControls = find('pages');
@@ -104,19 +99,30 @@ async function dashboard() {
   }
 }
 
+async function selectCase(id) {
+  if (selected !== id) {
+    find('casePanel').replaceChildren(text('h2', 'Deviation #' + id), text('p', 'Loading case…'));
+  }
+  selected = id;
+  await dashboard();
+}
+
 function actionForm(panel, row, action, label, fields, values = {}) {
   const form = document.createElement('form');
   form.className = 'action';
   const controls = {};
   for (const [name, caption, type] of fields) {
     const wrapper = text('label', caption);
-    const control = document.createElement(type === 'textarea' ? 'textarea' : 'input');
-    if (type !== 'textarea') control.type = type;
+    const control = document.createElement(['textarea','select'].includes(type) ? type : 'input');
+    control.name = name;
+    if (type === 'select') {
+      for (const value of ['unknown','suspected','confirmed']) control.append(new Option(value, value));
+    } else if (type !== 'textarea') control.type = type;
     if (name === 'windowMinutes') {
       control.min = 2;
       control.max = 1440;
     } else if (type === 'textarea') control.maxLength = 4000;
-    control.value = values[name] ?? '';
+    control.value = values[name] ?? (type === 'select' ? 'unknown' : '');
     control.required = true;
     controls[name] = control;
     wrapper.append(control);
@@ -127,10 +133,13 @@ function actionForm(panel, row, action, label, fields, values = {}) {
   form.onsubmit = event => {
     event.preventDefault();
     task(button, async () => {
-      const payload = Object.fromEntries(Object.entries(controls).map(([name, control]) => [
-        name, name === 'windowMinutes' ? control.valueAsNumber :
-          name === 'due' ? new Date(control.value).toISOString() : control.value
-      ]));
+      const payload = {};
+      for (const [name, control] of Object.entries(controls)) {
+        if (name.startsWith('findings.')) {
+          (payload.findings ??= {})[name.slice(9)] = control.value;
+        } else payload[name] = name === 'windowMinutes' ? control.valueAsNumber :
+          name === 'due' ? new Date(control.value).toISOString() : control.value;
+      }
       await api('cases/' + row.id + '/' + action, payload);
       await dashboard();
       message('Action saved.');
@@ -145,22 +154,61 @@ function renderCase(row) {
     text('p', names[row.status] + ' · ' + row.sensor + ' · ' + row.direction + ' excursion'),
     text('p', 'Opened ' + localTime(row.opened) + ' · Excursion ended ' + localTime(row.excursion_end)));
   if (row.investigation) panel.append(text('h3', 'Investigation'), text('p', row.investigation, 'caseText'));
+  const findings = row.evidence?.investigation;
+  const capa = row.evidence?.capa;
+  if (findings) {
+    panel.append(text('p', 'Impact: ' + findings.impact, 'caseText'),
+      text('p', 'Containment: ' + findings.containment, 'caseText'),
+      text('p', 'Cause (' + findings.causeStatus + '): ' + findings.cause, 'caseText'));
+  }
   if (row.plan) panel.append(text('h3', 'CAPA'), text('p', row.plan, 'caseText'),
     text('p', 'Owner: ' + row.capa_owner + ' · Due: ' + localTime(row.due) + ' · Observation: ' + row.window_minutes + ' min'));
+  if (capa) {
+    panel.append(text('p', 'Monitored asset: ' + capa.scope.asset + ' · Failure mode: ' + capa.scope.failureMode +
+      ' · Acceptable range: ' + capa.scope.low + '–' + capa.scope.high + ' °C · Maximum sample gap: ' + capa.scope.cadence + ' sec'),
+      text('p', 'Corrective action: ' + capa.correctiveAction, 'caseText'));
+    if (capa.preventiveAction) panel.append(text('p', 'Preventive action: ' + capa.preventiveAction, 'caseText'));
+  }
   if (row.completion) panel.append(text('p', 'Completion evidence: ' + row.completion, 'caseText'));
   if (row.effectiveness) panel.append(text('p', names[row.effectiveness.outcome]));
-  if (row.recurrence) panel.append(text('p', 'Recurrence reading: ' + row.recurrence));
+  if (row.effectiveness?.separateReading) panel.append(text('p', 'Separate excursion reading: ' + row.effectiveness.separateReading));
+  if (row.recurrence) {
+    panel.append(text('p', 'Recurrence reading: ' + row.recurrence));
+    const related = row.audit.findLast(event => event.action === 'recurrence_detected')?.detail.relatedCase;
+    if (related && related !== row.id) {
+      const link = text('button', 'Open recurrence case #' + related);
+      link.onclick = () => task(link, () => selectCase(related));
+      panel.append(link);
+    }
+  }
   if (row.verified) panel.append(text('p', 'QA closure: ' + localTime(row.verified)));
+  const download = text('button', 'Export case evidence');
+  download.onclick = () => task(download, async () => {
+    const data = await api('cases/' + row.id + '/export');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2) + '\n'], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'deviation-' + row.id + '-evidence.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  panel.append(download);
 
   expandable(panel, readingLabel('Excursion readings', row.readingSummary),
     row.readings.map(r => localTime(r.time) + ' · ' + r.temperature + ' °C · ' + r.id));
   expandable(panel, 'Audit history', row.audit.map(event =>
     localTime(event.time) + ' · ' + event.actor + ' · ' + event.action + ' · ' + JSON.stringify(event.detail)));
-  const plan = [['plan', 'CAPA plan', 'textarea'], ['due', 'Due date and time', 'datetime-local'],
+  const investigation = [['investigation', 'Investigation summary', 'textarea'],
+    ['findings.impact', 'Impact assessed', 'textarea'], ['findings.containment', 'Immediate containment', 'textarea'],
+    ['findings.causeStatus', 'Cause status', 'select'], ['findings.cause', 'Cause or open question', 'textarea']];
+  const investigationValues = {investigation: row.investigation, ...Object.fromEntries(
+    Object.entries(findings ?? {}).map(([key, value]) => ['findings.' + key, value]))};
+  const plan = [['plan', 'CAPA plan', 'textarea'], ['correctiveAction', 'Corrective action', 'textarea'],
+    ['preventiveAction', 'Preventive action', 'textarea'], ['due', 'Due date and time', 'datetime-local'],
     ['windowMinutes', 'Observation window (minutes)', 'number']];
   if (role === 'investigator' && row.status === 'investigating') {
     const fields = actionForm(panel, row, 'submit', 'Submit for QA review',
-      [['investigation','Investigation summary','textarea']], row);
+      investigation, investigationValues);
     const draft = text('button', 'Prepare draft');
     panel.append(draft);
     draft.onclick = () => task(draft, async () => {
@@ -187,12 +235,14 @@ function renderCase(row) {
   }
   if (role === 'qa' && row.status === 'qa_review') {
     actionForm(panel, row, 'approve', 'Approve and assign CAPA',
-      [['investigation', 'Reviewed investigation', 'textarea'], ...plan],
-      {investigation: row.investigation, windowMinutes: 2});
+      [...investigation, ...plan], {...investigationValues, windowMinutes: 2});
     actionForm(panel, row, 'return', 'Return investigation', [['reason','Reason for return','textarea']]);
   }
   if (role === 'qa' && row.status === 'capa_revision') {
-    actionForm(panel, row, 'revise', 'Assign revised CAPA', plan, {plan: row.plan, windowMinutes: row.window_minutes});
+    actionForm(panel, row, 'revise', 'Assign revised CAPA', plan, {
+      plan: row.plan, windowMinutes: row.window_minutes,
+      correctiveAction: capa?.correctiveAction, preventiveAction: capa?.preventiveAction
+    });
   }
   if (role === 'operator' && row.status === 'capa_open') {
     actionForm(panel, row, 'complete', 'Submit completion evidence', [['evidence','Completion evidence','textarea']]);
@@ -200,7 +250,7 @@ function renderCase(row) {
   if (role === 'qa' && row.effectiveness?.outcome === 'passed') {
     actionForm(panel, row, 'close', 'Verify and close', []);
   }
-  if (role === 'qa' && row.effectiveness?.outcome === 'coverage_gap') {
+  if (role === 'qa' && ['coverage_gap','unrelated_excursion'].includes(row.effectiveness?.outcome)) {
     actionForm(panel, row, 'restart', 'Restart observation', [['reason','Reason for restart','textarea']]);
   }
 }
@@ -239,7 +289,7 @@ find('refresh').onclick = event => task(event.currentTarget, async () => {
 find('reading').onsubmit = event => {
   event.preventDefault();
   task(event.submitter, async () => {
-    const payload = await api('readings', {id: crypto.randomUUID(), sensor: 'cold-room-1',
+    const payload = await api('readings', {id: crypto.randomUUID(), sensor: find('reading').elements.sensor.value,
       temperature: find('reading').elements.temperature.valueAsNumber});
     message(payload.caseId ? 'Reading stored in deviation #' + payload.caseId + '.' : 'Reading stored.');
   });

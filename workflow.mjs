@@ -34,12 +34,17 @@ export function createWorkflow(path, clock = () => new Date()) {
     CREATE TABLE IF NOT EXISTS slack_delivery(
       notification INTEGER PRIMARY KEY REFERENCES inbox(id), delivered TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS case_evidence(
+      deviation INTEGER PRIMARY KEY REFERENCES deviations(id),
+      investigation TEXT, capa TEXT
+    );
     CREATE INDEX IF NOT EXISTS audit_deviation ON audit(deviation,id);
     CREATE INDEX IF NOT EXISTS inbox_recipient ON inbox(recipient,id);
     CREATE INDEX IF NOT EXISTS deviations_due ON deviations(due)
       WHERE status='capa_open' AND reminder_sent=0;
     CREATE INDEX IF NOT EXISTS deviations_monitoring ON deviations(id) WHERE status='monitoring';
     INSERT OR IGNORE INTO sensors VALUES ('cold-room-1',2,8,60);
+    INSERT OR IGNORE INTO sensors VALUES ('cold-room-2',2,8,60);
   `);
   const get = (sql, ...args) => db.prepare(sql).get(...args);
   const all = (sql, ...args) => db.prepare(sql).all(...args);
@@ -88,6 +93,39 @@ export function createWorkflow(path, clock = () => new Date()) {
   function direction(sensor, temperature) {
     return temperature < sensor.low ? 'low' : temperature > sensor.high ? 'high' : null;
   }
+  function evidenceRecord(id) {
+    const record = get('SELECT investigation,capa FROM case_evidence WHERE deviation=?', id);
+    return {
+      investigation: record?.investigation ? JSON.parse(record.investigation) : null,
+      capa: record?.capa ? JSON.parse(record.capa) : null
+    };
+  }
+  function saveEvidence(id, section, record) {
+    const previous = evidenceRecord(id);
+    const values = { ...previous, [section]: record };
+    run(`INSERT INTO case_evidence VALUES (?,?,?) ON CONFLICT(deviation) DO UPDATE
+      SET investigation=excluded.investigation,capa=excluded.capa`,
+      id, JSON.stringify(values.investigation), JSON.stringify(values.capa));
+  }
+  function scopeFor(row) {
+    return evidenceRecord(row.id).capa?.scope ?? {
+      ...get('SELECT low,high,cadence FROM sensors WHERE id=?', row.sensor),
+      asset: row.sensor, failureMode: row.direction, windowMinutes: row.window_minutes
+    };
+  }
+  function investigationFields(input) {
+    if (input.findings === undefined) return null;
+    const findings = input.findings;
+    if (!findings || !['unknown', 'suspected', 'confirmed'].includes(findings.causeStatus)) {
+      throw new WorkflowError('Choose an investigation cause status.');
+    }
+    return {
+      impact: required(findings.impact, 'Impact', 2000),
+      containment: required(findings.containment, 'Containment', 2000),
+      causeStatus: findings.causeStatus,
+      cause: required(findings.cause, 'Cause or open question', 2000)
+    };
+  }
   function ingest(input) {
     const id = required(input.id, 'Reading ID', 100);
     const sensor = get('SELECT * FROM sensors WHERE id=?', required(input.sensor, 'Sensor', 100));
@@ -128,36 +166,46 @@ export function createWorkflow(path, clock = () => new Date()) {
     });
   }
   function check(row) {
-    const sensor = get('SELECT * FROM sensors WHERE id=?', row.sensor);
+    const scope = scopeFor(row);
     const event = get("SELECT detail FROM audit WHERE deviation=? AND action IN ('complete','restart') ORDER BY id DESC LIMIT 1", row.id);
     const start = (event && JSON.parse(event.detail).restarted) || row.completed;
-    const end = new Date(Date.parse(start) + row.window_minutes * 60000).toISOString();
+    const end = new Date(Date.parse(start) + scope.windowMinutes * 60000).toISOString();
     const readings = all('SELECT * FROM readings WHERE sensor=? AND time>=? AND time<? ORDER BY time',
-      row.sensor, start, end);
+      scope.asset, start, end);
     const terminal = get('SELECT * FROM readings WHERE sensor=? AND time>=? ORDER BY time LIMIT 1',
-      row.sensor, end);
+      scope.asset, end);
     const baseline = get('SELECT * FROM readings WHERE sensor=? AND time<=? ORDER BY time DESC LIMIT 1',
-      row.sensor, start);
-    const recurrence = baseline && direction(sensor, baseline.temperature) ? baseline :
-      readings.find(reading => direction(sensor, reading.temperature)) ??
-      (terminal?.time === end && direction(sensor, terminal.temperature) ? terminal : null);
-    if (recurrence) return { outcome: 'recurrence', reading: recurrence.id };
-    if (now() < end) return { outcome: 'observing', end };
+      scope.asset, start);
+    const cadence = scope.cadence * 1000;
+    const windowReadings = [
+      ...(baseline?.time < start && Date.parse(start) - Date.parse(baseline.time) <= cadence ? [baseline] : []),
+      ...readings, ...(terminal?.time === end ? [terminal] : [])
+    ];
+    const recurrence = windowReadings.find(reading => direction(scope, reading.temperature) === scope.failureMode);
+    if (recurrence) {
+      const related = get(`SELECT id FROM deviations WHERE sensor=? AND direction=? AND opened<=?
+        AND (excursion_end IS NULL OR excursion_end>?) ORDER BY opened DESC LIMIT 1`,
+        scope.asset, scope.failureMode, recurrence.time, recurrence.time);
+      return { outcome: 'recurrence', reading: recurrence.id, relatedCase: related?.id ?? null, start, end };
+    }
+    const unrelated = windowReadings.find(reading => direction(scope, reading.temperature));
+    if (now() < end) return { outcome: 'observing', end, separateReading: unrelated?.id ?? null };
+    if (unrelated) return { outcome: 'unrelated_excursion', end, separateReading: unrelated.id };
     let prior = Date.parse(start);
     for (const reading of readings) {
       const current = Date.parse(reading.time);
-      if (current - prior > sensor.cadence * 1000) return { outcome: 'coverage_gap', end };
+      if (current - prior > cadence) return { outcome: 'coverage_gap', end };
       prior = current;
     }
-    const cadence = sensor.cadence * 1000;
     if (Date.parse(end) - prior > cadence) {
       return { outcome: 'coverage_gap', end };
     }
     if (!terminal && Date.parse(now()) <= prior + cadence) return { outcome: 'awaiting_terminal', end };
-    if (!terminal || Date.parse(terminal.time) - prior > cadence || direction(sensor, terminal.temperature)) {
+    if (!terminal || Date.parse(terminal.time) - prior > cadence || direction(scope, terminal.temperature)) {
       return { outcome: 'coverage_gap', end };
     }
-    return { outcome: 'passed', end, terminalReading: terminal.id };
+    return { outcome: 'passed', start, end, terminalReading: terminal.id, readingsChecked: windowReadings.length +
+      (terminal.time === end ? 0 : 1), scope };
   }
   function transition(id, actor, action, input = {}) {
     return atomic(() => {
@@ -178,6 +226,11 @@ export function createWorkflow(path, clock = () => new Date()) {
       let detail;
       if (action === 'submit') {
         detail = { investigation: required(input.investigation, 'Investigation') };
+        const findings = investigationFields(input);
+        if (findings) {
+          detail.findings = findings;
+          saveEvidence(id, 'investigation', findings);
+        }
         run("UPDATE deviations SET investigation=?,status='qa_review' WHERE id=?", detail.investigation, id);
         notify(id, 'qa', 'Investigation awaits QA review.');
       } else if (action === 'return') {
@@ -192,9 +245,22 @@ export function createWorkflow(path, clock = () => new Date()) {
           throw new WorkflowError('Observation window must be 2–1440 whole minutes.');
         }
         detail = { plan: required(input.plan, 'CAPA plan'), due, windowMinutes: minutes, owner: 'operator' };
+        const sensor = get('SELECT low,high,cadence FROM sensors WHERE id=?', row.sensor);
+        detail.capa = {
+          scope: { ...sensor, asset: row.sensor, failureMode: row.direction, windowMinutes: minutes },
+          correctiveAction: input.correctiveAction === undefined ? detail.plan :
+            required(input.correctiveAction, 'Corrective action', 2000),
+          preventiveAction: input.preventiveAction === undefined ? null :
+            required(input.preventiveAction, 'Preventive action', 2000)
+        };
+        saveEvidence(id, 'capa', detail.capa);
         if (action === 'approve' && input.investigation !== undefined) {
           detail.investigation = required(input.investigation, 'Reviewed investigation');
           run('UPDATE deviations SET investigation=? WHERE id=?', detail.investigation, id);
+        }
+        if (action === 'approve' && input.findings !== undefined) {
+          detail.findings = investigationFields(input);
+          saveEvidence(id, 'investigation', detail.findings);
         }
         run(`UPDATE deviations SET status='capa_open',plan=?,due=?,window_minutes=?,capa_owner='operator',
           completion=NULL,completed=NULL,recurrence=NULL,reminder_sent=0 WHERE id=?`,
@@ -207,8 +273,8 @@ export function createWorkflow(path, clock = () => new Date()) {
         notify(id, 'qa', 'CAPA submitted for effectiveness monitoring.');
       } else if (action === 'restart') {
         const previous = check(row);
-        if (previous.outcome !== 'coverage_gap') {
-          throw new WorkflowError('Restart requires a monitoring coverage gap.', 409);
+        if (!['coverage_gap', 'unrelated_excursion'].includes(previous.outcome)) {
+          throw new WorkflowError('Restart requires a coverage gap or separately triaged excursion.', 409);
         }
         const sensor = get('SELECT * FROM sensors WHERE id=?', row.sensor);
         const last = get('SELECT * FROM readings WHERE sensor=? ORDER BY time DESC LIMIT 1', row.sensor);
@@ -219,7 +285,8 @@ export function createWorkflow(path, clock = () => new Date()) {
         }
         detail = { reason: required(input.reason, 'Restart reason'),
           previousStart: new Date(Date.parse(previous.end) - row.window_minutes * 60000).toISOString(),
-          previousEnd: previous.end, restarted, baselineReading: last.id };
+          previousEnd: previous.end, previousOutcome: previous.outcome,
+          separateReading: previous.separateReading ?? null, restarted, baselineReading: last.id };
       } else {
         detail = check(row);
         if (detail.outcome !== 'passed') throw new WorkflowError('Effectiveness criteria are not met: ' + detail.outcome, 409);
@@ -264,6 +331,7 @@ export function createWorkflow(path, clock = () => new Date()) {
     const row = lookup(id);
     return {
       ...row,
+      evidence: evidenceRecord(id),
       effectiveness: row.status === 'monitoring' ? check(row) : null,
       ...excursionEvidence(row),
       audit: all('SELECT * FROM audit WHERE deviation=? ORDER BY id', id).map(event => ({
@@ -298,6 +366,7 @@ export function createWorkflow(path, clock = () => new Date()) {
   }
   return {
     ingest, transition, tick, detail, draftContext,
+    exportCase: id => ({ schemaVersion: 1, generatedAt: now(), case: detail(id) }),
     draftRevision: id => lookup(id).status === 'investigating'
       ? get('SELECT COALESCE(MAX(id),0) AS revision FROM audit WHERE deviation=?', id).revision : null,
     list: (before, limit = 100) => all(`SELECT id,sensor,direction,opened,status,owner,capa_owner,due,

@@ -162,6 +162,22 @@ test('dashboard totals reflect case changes and deadlines without waiting for th
   assert.equal(db.counts().overdue, 1);
 });
 
+test('an opposite-direction excursion is independent and requires triage before closure', () => {
+  const { db, read, completed, advance, act } = fixture();
+  const id = completed();
+  const separate = read(30, 1).caseId;
+  assert.notEqual(separate, id);
+  assert.equal(db.tick(), 0);
+  assert.equal(db.detail(id).effectiveness.separateReading, 'r30');
+  read(60, 5);
+  read(120, 5);
+  advance(121);
+  assert.equal(db.detail(id).effectiveness.outcome, 'unrelated_excursion');
+  assert.throws(() => act(id, 'qa', 'close'), { status: 409 });
+  act(id, 'qa', 'restart', { reason: 'Separate low-temperature case triaged.' });
+  assert.equal(db.detail(id).audit.at(-1).detail.separateReading, 'r30');
+});
+
 test('groups seeded boundary readings by the direction of consecutive excursions', () => {
   const { db, read } = fixture();
   const temperatures = [1.9, 2, 5, 8, 8.1];
