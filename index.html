@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DeviationDesk</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header><div><h1>DeviationDesk</h1><p>Temperature deviations &amp; corrective actions</p></div><button id="signout" hidden>Sign out</button></header>
+<main>
+<p id="message" role="status" aria-live="polite"></p>
+<form id="login" class="panel">
+<h2>Sign in</h2>
+<label>Access token <input type="password" autocomplete="off" required name="token"></label>
+<button>Sign in</button>
+</form>
+<section id="sensor" class="panel" hidden>
+<h2>Temperature sensor</h2><p>Cold room 1 · 2–8 °C</p>
+<form id="reading"><label>Temperature (°C) <input name="temperature" type="number" min="-273.15" max="100" step="any" required></label><button>Send reading</button></form>
+</section>
+<div id="dashboard" hidden>
+<div class="toolbar"><p id="who"></p><button id="refresh">Refresh</button></div>
+<div class="stats" id="stats"></div>
+<div class="layout">
+<section class="panel"><h2>Deviations</h2><div id="cases"></div><nav id="pages" class="toolbar" aria-label="Case pages"></nav><h2>Recent notifications</h2><ul id="inbox"></ul></section>
+<section class="panel" id="casePanel"><h2>Case details</h2><p>Select a deviation to view its investigation, CAPA, and audit history.</p></section>
+</div>
+</div>
+</main>
+</body>
+</html>
+
