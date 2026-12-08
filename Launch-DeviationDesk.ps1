@@ -2,11 +2,11 @@ param([string]$NodePath, [switch]$Test)
 $ErrorActionPreference = 'Stop'
 
 if (-not $NodePath) {
-    $installed = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+    $installed = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($installed) { $NodePath = $installed.Source }
 }
 if (-not $NodePath) {
-    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($git -and $git.Source -like '*CodexPrimaryRuntime*') {
         $runtime = Split-Path (Split-Path (Split-Path (Split-Path $git.Source)))
         $candidate = Join-Path $runtime 'node\bin\node.exe'
