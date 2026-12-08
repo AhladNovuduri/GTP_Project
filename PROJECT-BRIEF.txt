@@ -1,0 +1,18 @@
+DeviationDesk
+Project Brief
+
+1. What is the main problem?
+
+When a cold room in pharmaceutical manufacturing goes outside its approved temperature range, the team must document the event, assess what may have been affected, investigate the cause, and verify that the fix worked. When readings, investigations, and approvals are spread across spreadsheets, emails, and manual trackers, it takes longer to piece together what happened, who owns the next step, and what evidence supports closure.
+
+2. What solution did we build?
+
+DeviationDesk connects the temperature alert to the final Quality Assurance (QA) decision. A simulated sensor opens a deviation when a reading falls outside the configured range. An investigator records the impact, containment, and suspected cause. QA reviews the findings and assigns corrective and preventive action (CAPA). After the operator records the fix, the app checks for recurrence and verifies that enough readings were collected during the monitoring window. QA makes the final closure decision. The case history and supporting evidence can be exported together.
+
+3. Why is this problem important?
+
+A temperature excursion can affect the quality of temperature-sensitive products or create uncertainty about whether they can be used. The team needs reliable evidence to decide what to do with affected inventory and whether the problem could happen again. When that evidence is incomplete, teams can spend extra time reconstructing events, delay decisions, or miss a recurring issue.
+
+4. Why is our solution essential?
+
+DeviationDesk gives the investigator, operator, and QA reviewer one record to work from. It links the fix to the affected cold room and failure mode, then checks later readings against that specific case. A matching recurrence sends the CAPA back for review. A gap in monitoring evidence blocks closure. This gives QA a traceable basis for deciding whether the fix worked. The current release demonstrates the workflow with synthetic data.

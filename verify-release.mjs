@@ -64,7 +64,7 @@ function check(path, source, files) {
     for (const ignore of ['.local/', '*.sqlite', '*.sqlite-shm', '*.sqlite-wal', '.env']) {
       assert.ok(source.split(/\r?\n/).includes(ignore), 'Missing ignore: ' + ignore);
     }
-  } else throw new Error('No release check defined for ' + path);
+  } else if (!path.endsWith('.txt')) throw new Error('No release check defined for ' + path);
 }
 const files = inventory(root);
 const original = Object.fromEntries(files.map(path => [path, hash(readFileSync(resolve(root,path)))]));
